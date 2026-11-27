@@ -2367,6 +2367,8 @@ def main():
                     help="Use API for BOTH extraction clean-up AND classification (recommended)")
     ap.add_argument("--skip-excel",   action="store_true", help="Skip Excel output")
     ap.add_argument("--skip-dash",    action="store_true", help="Skip HTML dashboard")
+    ap.add_argument("--from-paste",   action="store_true",
+                    help="Read sessions from data/output/sessions_paste.json instead of PDFs")
     ap.add_argument("--programmes-dir", default=str(PROGRAMMES_DIR),
                     help=f"Directory containing PDFs (default: {PROGRAMMES_DIR})")
     ap.add_argument("--output-dir",   default=str(OUTPUT_DIR),
@@ -2376,6 +2378,78 @@ def main():
     prog_dir = Path(args.programmes_dir)
     out_dir  = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    # ── From-paste shortcut ──────────────────────────────────────────────────
+    if args.from_paste:
+        paste_path = out_dir / "sessions_paste.json"
+        if not paste_path.exists():
+            print(f"Error: {paste_path} not found. Run parse_programme.py first.")
+            sys.exit(1)
+        print(f"\n[paste] Loading sessions from {paste_path} …")
+        sessions = json.loads(paste_path.read_text())
+        if args.years:
+            selected = set(y.strip() for y in args.years.split(","))
+            sessions = [s for s in sessions if s.get("year","") in selected]
+        # Apply categories + 94-tags from cache
+        cache = load_cache()
+        print(f"  Loaded {len(sessions)} sessions — applying cached categories/tags …")
+        enriched = []
+        hits = misses = 0
+        for s in sessions:
+            yr, code, title = s.get("year",""), s.get("code",""), s.get("title","")
+            key = f"extract|{yr}|{code}|{title[:80]}"
+            # Try exact match then prefix scan
+            result = cache.get(key)
+            if result is None:
+                prefix = f"extract|{yr}|{code}|"
+                result = next((v for k,v in cache.items() if k.startswith(prefix)), None)
+            if result:
+                enrich_session(s, result)
+                hits += 1
+            else:
+                enrich_session(s, keyword_tag(s))
+                misses += 1
+            # 94-tags
+            tag_key = f"tags94|{yr}|{code}|{title[:60]}"
+            tag_result = cache.get(tag_key)
+            if tag_result is None:
+                tprefix = f"tags94|{yr}|{code}|"
+                tag_result = next((v for k,v in cache.items() if k.startswith(tprefix)), None)
+            if tag_result:
+                s["tags"] = tag_result if isinstance(tag_result, list) else tag_result.get("tags", [])
+            elif not s.get("tags"):
+                s["tags"] = []
+            enriched.append(s)
+        print(f"  Categories: {hits} from cache, {misses} from keywords")
+        raw_path = out_dir / "sessions_raw.json"
+        raw_path.write_text(json.dumps(enriched, indent=2, ensure_ascii=False))
+        print(f"  Saved → {raw_path}")
+        if not args.skip_excel:
+            generate_excel(enriched, out_dir / "ESCMID_Programmes.xlsx")
+        if not args.skip_dash:
+            generate_dashboard(enriched, out_dir / "ESCMID_Dashboard.html")
+        # ── Optional 94-tag pass (only fills sessions missing tags) ──────────
+        if getattr(args, "add_tags", False):
+            missing = [s for s in enriched if not s.get("tags")]
+            print(f"  Running tag pass on {len(missing)} untagged sessions …")
+            if missing:
+                tagged = run_tag_pass(missing)
+                tag_map = {s["code"]+s["year"]: s for s in tagged}
+                for s in enriched:
+                    key = s["code"]+s["year"]
+                    if key in tag_map:
+                        s["tags"] = tag_map[key].get("tags", [])
+                save_cache(cache)
+                raw_path.write_text(json.dumps(enriched, indent=2, ensure_ascii=False))
+                print(f"  Tags added — resaving {raw_path.name}")
+                if not args.skip_excel:
+                    generate_excel(enriched, out_dir / "ESCMID_Programmes.xlsx")
+                if not args.skip_dash:
+                    generate_dashboard(enriched, out_dir / "ESCMID_Dashboard.html")
+            else:
+                print("  All sessions already tagged — nothing to do")
+        print("\n✓ Done.")
+        return
 
     # Select years
     if args.years:

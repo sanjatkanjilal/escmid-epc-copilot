@@ -414,6 +414,58 @@ def rate_all_proposals(proposals: list, use_api: bool) -> list:
     return proposals
 
 
+# ── Session type compatibility ─────────────────────────────────────────────────
+def _type_group(stype: str) -> str:
+    """Map any session type string to a canonical group."""
+    t = (stype or "").lower()
+    if any(x in t for x in ("symposium",)):            return "symposium"
+    if any(x in t for x in ("educational", "workshop")): return "educational"
+    if any(x in t for x in ("meet", "expert")):        return "meet_expert"
+    if any(x in t for x in ("keynote", "interview")):  return "keynote"
+    if any(x in t for x in ("oral", "late", "eposter", "flash")): return "oral"
+    if any(x in t for x in ("case",)):                 return "case"
+    return "other"
+
+# How much a historical session type should dampen the tag overlap score
+# 1.0 = same format (genuine duplicate concern), 0.3 = very different format
+_TYPE_COMPAT = {
+    ("symposium",   "symposium"):   1.00,
+    ("educational", "educational"): 1.00,
+    ("meet_expert", "meet_expert"): 1.00,
+    ("keynote",     "keynote"):     1.00,
+    ("symposium",   "educational"): 0.85,
+    ("educational", "symposium"):   0.85,
+    ("symposium",   "keynote"):     0.75,
+    ("keynote",     "symposium"):   0.75,
+    ("educational", "keynote"):     0.75,
+    ("keynote",     "educational"): 0.75,
+    ("symposium",   "meet_expert"): 0.65,
+    ("meet_expert", "symposium"):   0.65,
+    ("educational", "meet_expert"): 0.65,
+    ("meet_expert", "educational"): 0.65,
+    ("keynote",     "meet_expert"): 0.65,
+    ("meet_expert", "keynote"):     0.65,
+    ("symposium",   "case"):        0.60,
+    ("educational", "case"):        0.60,
+    ("keynote",     "case"):        0.60,
+    ("meet_expert", "case"):        0.60,
+    ("case",        "case"):        1.00,
+    ("oral",        "oral"):        1.00,
+}
+
+def type_compat(ptype: str, htype: str) -> float:
+    """Return compatibility factor between proposal type and historical session type."""
+    pg, hg = _type_group(ptype), _type_group(htype)
+    if pg == hg:
+        return 1.0
+    # Oral/ePoster sessions are curated by abstract submission — low concern as duplicates
+    if hg == "oral":
+        return 0.40
+    if hg in ("other",):
+        return 0.55
+    return _TYPE_COMPAT.get((pg, hg), 0.60)
+
+
 def score_proposals(proposals: list, hist_sessions: list) -> list:
     """
     Compute three scores for each proposal:
@@ -440,13 +492,26 @@ def score_proposals(proposals: list, hist_sessions: list) -> list:
         ptags = set(p.get("tags",[]))
 
         # ── Novelty: max similarity to any historical session
-        sims = [(jaccard(ptags, htags), s) for s, htags in hist if htags]
+        ptype = p.get("session_type", "")
+        sims = [
+            (jaccard(ptags, htags) * type_compat(ptype, s.get("type","")), s)
+            for s, htags in hist if htags
+        ]
         sims.sort(key=lambda x: -x[0])
         max_sim = sims[0][0] if sims else 0.0
         p["score_novelty"] = round(1 - max_sim, 3)
         p["similar_sessions"] = [
-            {"code": s["code"], "year": s["year"], "title": s["title"][:80],
-             "similarity": round(sc, 3), "tags": s.get("tags",[])}
+            {"code":       s["code"],
+             "year":       s["year"],
+             "title":      s["title"][:80],
+             "similarity": round(sc, 3),
+             "tags":       s.get("tags", []),
+             "type":       s.get("type", s.get("session_type", "")),
+             "chairs":     s.get("chairs", ""),
+             "shared_tags": sorted(set(ptags) & set(s.get("tags", []))),
+             "talk_titles": [t.get("title","") for t in s.get("talks",[]) if t.get("title","")],
+             "tag_overlap": round(jaccard(ptags, set(s.get("tags",[]))), 3),
+             "type_compat": round(type_compat(ptype, s.get("type","")), 2)}
             for sc, s in sims[:5] if sc > 0
         ]
 
