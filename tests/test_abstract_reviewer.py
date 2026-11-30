@@ -140,10 +140,12 @@ class TestServer(unittest.TestCase):
             try:
                 get = lambda p: urllib.request.urlopen(f"http://127.0.0.1:{port}{p}", timeout=5).read().decode()
                 home = get("/")
-                self.assertIn("Abstract review", home)
+                self.assertIn("Research abstract review", home)
                 self.assertIn("Not built yet", home)          # other dashboards missing in temp dir
                 page = get("/Abstract_Review.html")
-                self.assertIn('id="copilot-nav"', page)
+                self.assertIn('id="copilot-bar"', page)
+                self.assertIn('href="/"', page)
+                self.assertLess(page.index('copilot-bar'), page.index('<p>x</p>'))
                 self.assertEqual(get("/abstract_figures/1/f.png"), "png")
             finally:
                 srv.shutdown(); srv.server_close()
