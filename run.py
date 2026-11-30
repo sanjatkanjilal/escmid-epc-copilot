@@ -10,6 +10,11 @@ Steps:
                             ESCMID_Dashboard.html, ESCMID_Programmes.xlsx
   3  proposal_reviewer.py — score & rate proposals → Proposal_Review.html,
                             Proposal_Review.xlsx
+  4  abstract_reviewer.py — local-only abstract review (runs when data/abstracts
+                            exists) → Abstract_Review.html, Abstract_Review.xlsx
+
+Then open everything with one local server:  python run.py --serve
+                                          or  python copilot_server.py
 
 Usage:
   python run.py                      # full pipeline, all caches
@@ -18,6 +23,8 @@ Usage:
   python run.py --from-step 3        # regenerate proposal outputs only
   python run.py --year 2026          # restrict step 1 to one year
   python run.py --force              # re-run all steps even if outputs exist
+  python run.py --from-step 4        # abstract review only (offline, no API)
+  python run.py --from-step 4 --serve  # ...then open the copilot in your browser
 
 Output: data/output/
   sessions_paste.json       raw parsed sessions
@@ -40,6 +47,8 @@ PROPOSALS   = ROOT / "data" / "proposals"
 PARSE_SCRIPT    = ROOT / "parse_programme.py"
 ANALYSER_SCRIPT = ROOT / "escmid_analyser.py"
 REVIEWER_SCRIPT = ROOT / "proposal_reviewer.py"
+ABSTRACT_SCRIPT = ROOT / "abstract_reviewer.py"
+ABSTRACTS       = ROOT / "data" / "abstracts"       # gitignored; may be a symlink
 
 SESSIONS_PASTE  = OUTPUT / "sessions_paste.json"
 SESSIONS_RAW    = OUTPUT / "sessions_raw.json"
@@ -175,6 +184,25 @@ def step3_review(args) -> bool:
     return run(cmd, "proposal_reviewer.py")
 
 
+def abstracts_dir(args) -> Path:
+    return Path(args.abstracts).expanduser() if args.abstracts else ABSTRACTS
+
+
+def has_abstracts(adir: Path) -> bool:
+    return adir.is_dir() and any((p / "abstract.html").exists() for p in adir.iterdir() if p.is_dir())
+
+
+def step4_abstracts(args) -> bool:
+    """Local-only abstract review → data/output/Abstract_Review.html + .xlsx."""
+    banner("Step 4 — Abstract Reviewer (local only)")
+    if not check_script(ABSTRACT_SCRIPT):
+        return False
+    adir = abstracts_dir(args)
+    cmd = [ABSTRACT_SCRIPT, "--abstracts", str(adir),
+           "--sessions", str(SESSIONS_RAW), "--output-dir", str(OUTPUT)]
+    return run(cmd, "abstract_reviewer.py")
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main():
@@ -183,8 +211,13 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
-    ap.add_argument("--from-step", type=int, default=1, choices=[1,2,3],
-                    metavar="N", help="Start from step N (1=parse, 2=analyse, 3=review)")
+    ap.add_argument("--from-step", type=int, default=1, choices=[1,2,3,4],
+                    metavar="N", help="Start from step N (1=parse, 2=analyse, 3=review, 4=abstracts)")
+    ap.add_argument("--abstracts", default=None,
+                    help=f"Step 4: abstracts folder (default: {ABSTRACTS})")
+    ap.add_argument("--serve",     action="store_true",
+                    help="Afterwards, open all dashboards via the local copilot server")
+    ap.add_argument("--port",      type=int, default=8080, help="Port for --serve (default 8080)")
     ap.add_argument("--year",      default=None,
                     help="Restrict to a single year (e.g. 2026)")
     ap.add_argument("--ai-review", action="store_true",
@@ -225,6 +258,21 @@ def main():
         if not ok:
             success = False
 
+    if success:
+        adir = abstracts_dir(args)
+        if has_abstracts(adir):
+            ok = step4_abstracts(args)
+            steps_run.append(("Step 4 — Abstracts", ok))
+            if not ok:
+                success = False
+        elif args.from_step == 4 or args.abstracts:
+            print(f"\n  ✗ No downloaded abstracts in {adir}")
+            print(f'     Link them: ln -s "/path/to/abstract_reviewer_copilot" "{ABSTRACTS}"')
+            steps_run.append(("Step 4 — Abstracts", False))
+            success = False
+        else:
+            print(f"\n  ↩  Step 4 skipped (no abstracts in {adir})")
+
     # ── Summary ───────────────────────────────────────────────────────────────
     elapsed = time.time() - t_start
     banner("Pipeline Summary")
@@ -237,14 +285,17 @@ def main():
         for f in [SESSIONS_RAW, DASHBOARD,
                   OUTPUT/"ESCMID_Programmes.xlsx",
                   REVIEW_HTML,
-                  OUTPUT/"Proposal_Review.xlsx"]:
+                  OUTPUT/"Proposal_Review.xlsx",
+                  OUTPUT/"Abstract_Review.html",
+                  OUTPUT/"Abstract_Review.xlsx"]:
             if f.exists():
                 size = f.stat().st_size // 1024
                 print(f"    ✓  {f.name:<40} {size:>6} KB")
-        print(f"\n  To view the dashboards:")
-        print(f"    cd data/output && python3 -m http.server 8080")
-        print(f"    → http://localhost:8080/ESCMID_Dashboard.html")
-        print(f"    → http://localhost:8080/Proposal_Review.html")
+        if args.serve:
+            import copilot_server
+            copilot_server.serve(args.port)
+        else:
+            print(f"\n  To open the dashboards:  python copilot_server.py   → http://localhost:8080/")
     else:
         print(f"\n  Pipeline stopped due to errors above.")
         sys.exit(1)

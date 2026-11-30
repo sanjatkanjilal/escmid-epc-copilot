@@ -58,3 +58,12 @@ Icon
 *.bak
 *.zip
 *.html
+# ── Abstract review ───────────────────────────────────────────────────────────
+# Real abstracts are confidential and live outside the repo. Never commit them.
+data/abstracts
+data/abstracts/
+abstracts/
+_review/
+**/abstract_reviewer_copilot/
+# synthetic test fixtures are safe to commit (override *.html above)
+!tests/fixtures/**/*.html

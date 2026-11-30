@@ -10,6 +10,7 @@ The project has two main components:
 
 1. **Programme Analyser** (`escmid_analyser.py`) — extracts, classifies, and visualises sessions from ESCMID Global programme PDFs (2021–2026)
 2. **Proposal Reviewer** (`proposal_reviewer.py`) — parses submitted session proposals, tags them, scores them against the historical programme, and provides an interactive review dashboard
+3. **Abstract Reviewer** (`abstract_reviewer.py`) — downloads your assigned abstracts, adds local decision-support signals, and provides a review form matching the Key4events 0–6 scale. Fully offline.
 
 ---
 
@@ -21,10 +22,18 @@ escmid-epc-copilot/
 ├── proposal_reviewer.py        # Proposal review pipeline
 ├── build_review_html.py        # HTML dashboard generator (importable module)
 ├── parse_proposals_vscode.py   # HTML parser for ESCMID proposal pages
+├── fetch_abstracts.py          # Download assigned abstracts from Key4events (your session cookie)
+├── abstract_structure.py       # Print a redacted HTML skeleton of an abstract page (debugging)
+├── parse_abstracts.py          # Parser for downloaded abstract pages
+├── abstract_reviewer.py        # Local-only abstract review pipeline
+├── build_abstract_review_html.py  # Abstract review form generator
+├── copilot_server.py           # One local server + home page for all dashboards
+├── tests/                      # Offline tests + synthetic (invented) abstract fixtures
 ├── requirements.txt
 ├── data/
 │   ├── programmes/             # Source PDFs (2021–2026, not committed)
 │   ├── proposals/              # Proposal HTML files (view-source saves, not committed)
+│   ├── abstracts/              # Downloaded abstracts, one folder per abstract (confidential, not committed)
 │   ├── tagging_cache.json      # API response cache (ESCMID categories + 94 tags)
 │   └── output/
 │       ├── sessions_raw.json       # Extracted + classified sessions
@@ -32,7 +41,10 @@ escmid-epc-copilot/
 │       ├── ESCMID_Programmes.xlsx  # Programme data workbook
 │       ├── proposals_tagged.json   # Parsed + scored proposals
 │       ├── Proposal_Review.html    # Interactive proposal review dashboard
-│       └── Proposal_Review.xlsx    # Proposal workbook with scoring columns
+│       ├── Proposal_Review.xlsx    # Proposal workbook with scoring columns
+│       ├── Abstract_Review.html    # Abstract review form (confidential)
+│       ├── Abstract_Review.xlsx    # Abstract scoring workbook
+│       └── abstract_figures/       # Figures copied from data/abstracts
 └── README.md
 ```
 
@@ -117,12 +129,10 @@ python proposal_reviewer.py --skip-tagging --ai-review
 
 ### Serving the dashboard
 
-The review dashboard uses `localStorage` to save your ratings — open via HTTP, not `file://`:
+The review dashboard uses `localStorage` to save your ratings, so open it over HTTP, not `file://`:
 
 ```bash
-cd data/output
-python3 -m http.server 8080
-# Open: http://localhost:8080/Proposal_Review.html
+python copilot_server.py        # → http://localhost:8080/  (home page with all dashboards)
 ```
 
 ### Dashboard Tabs
@@ -157,6 +167,86 @@ python3 -m http.server 8080
 
 ---
 
+## Abstract Reviewer
+
+> **Confidentiality.** Abstracts are confidential. `abstract_reviewer.py` makes **no network
+> calls** (sockets are blocked at start-up) and never uses the Anthropic API. Abstracts
+> (`data/abstracts`) and review outputs (`data/output`) are gitignored, and the copilot server
+> only listens on 127.0.0.1.
+
+### 1. Download your assigned abstracts
+
+Abstracts live in `data/abstracts/` (gitignored). The simplest set-up is a symlink to the
+Drive folder you already downloaded into:
+
+```bash
+ln -s "/path/to/abstract_reviewer_copilot" data/abstracts
+```
+
+To download from scratch: in Chrome, log in to Key4events, open the reviewer list
+(`AbstractNotation.aspx?e=48`) and save it with **File → Save Page As… (Webpage, Complete)**.
+Copy your session cookie (DevTools → Network → reload → first request → Request Headers →
+`Cookie`), then:
+
+```bash
+export K4_COOKIE='...'
+python fetch_abstracts.py --index "/path/to/ESCMID GLOBAL 2027.html"      # → data/abstracts/
+```
+
+### 2. Build and open
+
+```bash
+python run.py --from-step 4 --serve      # build the abstract review, then open the copilot
+# or, for the full pipeline:  python run.py --serve
+# or, just open what is already built:  python copilot_server.py
+```
+
+`copilot_server.py` serves `data/output/` on `http://localhost:8080/` (this computer only) and
+opens your browser at a home page that links the Programme dashboard, Proposal review and
+Abstract review. A small navigation bar on each dashboard switches between them.
+
+Outputs in `data/output/`: `Abstract_Review.html`, `Abstract_Review.xlsx`,
+`abstracts_parsed.json`, and `abstract_figures/` (figures copied from `data/abstracts`).
+
+> Ratings are stored in the browser **per address**. Always open the copilot at
+> `http://localhost:8080` (not `127.0.0.1`, and not a VS Code forwarded port). If you change
+> address, use **Download CSV** first and **Import CSV** at the new address.
+
+### What it computes (all local)
+
+| Signal | How |
+|--------|-----|
+| Tags | Keyword rules mapped onto the 94-tag taxonomy (title hits weigh 3×) |
+| Study design | Pattern rules on the Methods section (RCT, cohort, diagnostic accuracy, prediction model, survey …) |
+| Novelty | 1 − TF-IDF cosine similarity to the closest past ESCMID session/talk title in `sessions_raw.json`; top-5 closest shown |
+| Topic trend | Share of 2024–26 vs 2021–23 sessions carrying the same tags |
+| Batch overlap | TF-IDF similarity between your assigned abstracts, with shared authors (duplicate / salami check) |
+| Reporting flags | Missing sections, results pending, no sample size, no CIs/p-values, prediction model without external validation, single-centre, conclusions without limitations, COI / prior presentation declared |
+
+These are prompts, not scores. You enter the score.
+
+### Review form
+
+| Tab | Contents |
+|-----|----------|
+| Abstracts | Sortable / filterable table with tags, design, novelty, flags and your score |
+| Review form | Abstract (sections, figures, declarations, authors hidden by default) on the left. On the right, the Key4events scoring grid: Relevance 20%, Methodology 30%, Scientific quality 30%, Novelty 10%, Clarity & presentation 10%, each scored 0–6. Also suggested type (Oral / Poster / Reject), Recommended to, comments (max 2000 characters), private notes and COI. Keys: ← → navigate, 0–6 fill the highlighted criterion, ↑ ↓ change criterion, O/P/R pick the type. |
+| Weighted average | Σ weight × score, as shown under "Average" in Key4events. An abstract needs **≥ 3.5** to be considered for an oral presentation. The form colours the average, suggests Oral or Poster, and warns if you pick Oral below 3.5. |
+| Summary | Weighted-average distribution, number of abstracts at or above 3.5, requested → suggested type, and a ranking with a threshold line |
+| Guide | Criteria, weights, threshold and how the automatic signals are computed |
+
+Ratings are saved in browser localStorage. **Download CSV** regularly as a backup; **Import CSV** restores them.
+
+### Tests
+
+```bash
+python -m unittest tests.test_abstract_reviewer -v
+```
+
+The tests use invented abstracts in `tests/fixtures/sample_abstracts/`.
+
+---
+
 ## Installation
 
 ```bash
@@ -165,7 +255,7 @@ conda activate escmid-epc-copilot
 pip install -r requirements.txt
 ```
 
-**requirements.txt** includes: `anthropic`, `pdfplumber`, `openpyxl`, `beautifulsoup4`, `python-dotenv`, `tqdm`
+**requirements.txt** includes: `anthropic`, `pdfplumber`, `openpyxl`, `beautifulsoup4`, `python-dotenv`, `tqdm` (the abstract reviewer needs only `beautifulsoup4` and `openpyxl`)
 
 Set your API key in a `.env` file:
 ```
