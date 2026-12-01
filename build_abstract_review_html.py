@@ -125,6 +125,7 @@ textarea.ta:focus{border-color:var(--acc)}
   <button class="tab active" data-tab="list">Abstracts</button>
   <button class="tab" data-tab="review">Review form</button>
   <button class="tab" data-tab="summary">Summary</button>
+  <button class="tab" data-tab="k4">Key4events</button>
   <button class="tab" data-tab="guide">Guide</button>
 </div>
 <div class="content">
@@ -169,6 +170,38 @@ textarea.ta:focus{border-color:var(--acc)}
     </div>
   </div>
 
+  <div class="pane" id="pane-k4">
+    <div class="card hide" id="k4off"><div class="lbl">Key4events</div>
+      <div style="font-size:12.5px">Saving to Key4events works only when this page is opened through the copilot server:
+      run <code>python copilot_server.py</code> and use <code>http://localhost:8080</code>.</div></div>
+    <div id="k4on">
+      <div class="card"><div class="lbl">1 · Key4events session</div>
+        <div class="filters">
+          <input type="password" class="sb" id="k4c" placeholder="Paste the Cookie request header value" autocomplete="off" spellcheck="false" style="max-width:520px">
+          <button class="btn g" id="k4set">Use cookie</button><button class="btn" id="k4clr">Forget</button>
+          <span class="hint" id="k4st"></span>
+        </div>
+        <div class="hint">Log in to Key4events, open DevTools → Network, click any request to escmid.reg.key4events.com and copy the
+        <b>Cookie</b> request header. The copilot server keeps it in memory only. It is not saved to disk or to this browser,
+        it is sent only to escmid.reg.key4events.com, and it is forgotten when you stop the server.</div>
+      </div>
+      <div class="card"><div class="lbl">2 · Check, then save drafts</div>
+        <div class="filters">
+          <button class="btn" id="k4chk">Check against Key4events (read-only)</button>
+          <button class="btn g" id="k4save" disabled>Save selected as drafts</button>
+          <label class="hint" style="cursor:pointer"><input type="checkbox" id="k4all"> select all not yet submitted</label>
+          <span class="tc" id="k4prog"></span>
+        </div>
+        <div style="font-size:12px;color:var(--yellow);border:1px solid rgba(251,191,36,.4);border-radius:6px;padding:7px 11px;margin-bottom:10px">
+          Saving here is the same as pressing <b>Save</b> on the Key4events grid: it stores a draft. To finalise, tick the rows on the
+          Key4events reviewing page, click <b>Permanently save selected reviews</b> and confirm. The copilot never does that step.</div>
+        <table class="t"><thead><tr><th></th><th>#</th><th>Title</th><th title="Weighted average in this form">Your avg</th>
+          <th title="Average Key4events calculates for the same scores">Site avg</th><th>Type</th><th>Recommended</th><th>Status</th></tr></thead>
+          <tbody id="k4tb"></tbody></table>
+      </div>
+    </div>
+  </div>
+
   <div class="pane" id="pane-guide">
     <div class="card" id="guide"></div>
   </div>
@@ -207,8 +240,8 @@ function pctColor(x){return x>=.5?"var(--red)":x>=.3?"var(--yellow)":"var(--gree
 /* ── tabs ── */
 document.querySelectorAll(".tab").forEach(function(b){b.onclick=function(){showTab(b.dataset.tab)}});
 function showTab(t){document.querySelectorAll(".tab").forEach(function(b){b.classList.toggle("active",b.dataset.tab===t)});
-  ["list","review","summary","guide"].forEach(function(p){$("pane-"+p).classList.toggle("active",p===t)});
-  if(t==="list")renderList(); if(t==="review")renderReview(); if(t==="summary")renderSummary();}
+  ["list","review","summary","k4","guide"].forEach(function(p){$("pane-"+p).classList.toggle("active",p===t)});
+  if(t==="list")renderList(); if(t==="review")renderReview(); if(t==="summary")renderSummary(); if(t==="k4")renderK4();}
 
 /* ── list ── */
 (function initFilters(){var th={},ty={};A.forEach(function(a){th[a.theme]=1;ty[a.type_requested]=1});
@@ -271,8 +304,7 @@ function renderReview(keep){var sl=$("rleft").scrollTop,sr=$("rright").scrollTop
       '<div class="cbtns">'+[0,1,2,3,4,5,6].map(function(n){return '<div class="rb'+(v===n?" sel":"")+'" data-c="'+c[0]+'" data-ci="'+ci+'" data-n="'+n+'">'+n+'</div>'}).join("")+'</div></div>'}).join("")+
     '<div class="lbl">Suggested type — keys O / P / R</div><div class="tgrid">'+TY.map(function(t,i){return '<button class="tbtn t'+i+(r.type===t?" sel":"")+'" data-t="'+esc(t)+'">'+esc(t)+'</button>'}).join("")+'</div>'+
     '<div class="hint" id="typehint"></div>'+
-    '<div class="lbl">Recommended to</div><input class="ti" id="trec" list="reclist" value="'+esc(r.recto||"")+'" placeholder="as in the Key4events dropdown">'+
-      '<datalist id="reclist">'+recOptions().map(function(o){return '<option value="'+esc(o)+'">'}).join("")+'</datalist>'+
+    '<div class="lbl">Recommended to</div><div class="tgrid">'+recOptions().map(function(o,i){return '<button class="tbtn rbt'+(i===0?" t0":" t2")+(r.recto===o?" sel":"")+'" data-rt="'+esc(o)+'">'+esc(o)+'</button>'}).join("")+'</div>'+
     '<div class="lbl">Comments (to paste into Key4events, max 2000)</div><textarea class="ta" id="tcom" maxlength="2000" placeholder="Strengths, weaknesses, reason for score / type…">'+esc(r.comment)+'</textarea><div class="cc" id="ccom"></div>'+
     '<button class="btn" id="bcopy" style="margin-top:4px">Copy comment</button>'+
     '<div class="lbl">Private notes (not for submission)</div><textarea class="ta" id="tnot" style="min-height:70px">'+esc(r.notes)+'</textarea>'+
@@ -281,16 +313,16 @@ function renderReview(keep){var sl=$("rleft").scrollTop,sr=$("rright").scrollTop
   $("rright").innerHTML=Rh;$("rright").scrollTop=keep?sr:0;
   document.querySelectorAll(".rb").forEach(function(b){b.onclick=function(){activeCrit=+b.dataset.ci;setCrit(+b.dataset.n)}});
   document.querySelectorAll(".crow").forEach(function(row){row.onmousedown=function(e){if(!e.target.classList.contains("rb")){activeCrit=+row.dataset.ci;renderReview(true)}}});
-  document.querySelectorAll(".tbtn").forEach(function(b){b.onclick=function(){setType(b.dataset.t)}});
+  document.querySelectorAll(".tbtn[data-t]").forEach(function(b){b.onclick=function(){setType(b.dataset.t)}});
   document.querySelectorAll("[data-tip]").forEach(function(el){el.onmouseenter=function(e){var t=$("tip");t.textContent=el.dataset.tip;t.style.display="block";t.style.left=(e.clientX+12)+"px";t.style.top=(e.clientY+12)+"px"};el.onmouseleave=function(){$("tip").style.display="none"}});
   $("tcom").oninput=function(){r.comment=this.value;$("ccom").textContent=this.value.length+" / 2000";save()};$("ccom").textContent=r.comment.length+" / 2000";
   $("tnot").oninput=function(){r.notes=this.value;save()};
-  $("trec").oninput=function(){r.recto=this.value;save()};
+  document.querySelectorAll(".rbt").forEach(function(b){b.onclick=function(){r.recto=(r.recto===b.dataset.rt)?"":b.dataset.rt;save();renderReview(true)}});
   $("ccoi").onchange=function(){r.coi=this.checked;save()};
   $("bcopy").onclick=function(){navigator.clipboard&&navigator.clipboard.writeText(r.comment).then(function(){$("savest").textContent="comment copied"})};
   renderAvg(r);
   updateHeader();}
-function recOptions(){var o={};(D.recommended_to||[]).forEach(function(x){o[x]=1});Object.keys(R).forEach(function(k){if(R[k].recto)o[R[k].recto]=1});return Object.keys(o).sort()}
+function recOptions(){return (D.recommended_to&&D.recommended_to.length)?D.recommended_to:["Accept","Reject"]}
 function typeWarn(r){var w=wavg(r);if(!r||!r.type||w===null)return "";
   if(r.type===TY[0]&&w<THR)return ' <span class="fl-warn" title="Below the oral threshold ('+THR+')">⚠</span>';return ""}
 function renderAvg(r){var w=wavg(r),p=partialAvg(r),n=nCrit(r),box=$("avgbox"),h=$("typehint");
@@ -355,12 +387,92 @@ $("guide").innerHTML='<div class="lbl">How to use</div><div style="font-size:12.
  '1. Open each abstract in the <b>Review form</b>. Score the five Key4events criteria from 0 to 6. Number keys fill the highlighted row and then move to the next one (↑ ↓ change rows). O / P / R picks the suggested type, and ← → moves between abstracts.<br>'+
  '2. The weighted average is calculated as in Key4events. An abstract needs an average of at least <b>'+THR+'</b> to be considered for an oral presentation. If you suggest Oral below that, you get a warning.<br>'+
  '3. Ratings save automatically in this browser (localStorage). Use <b>Download CSV</b> regularly as a backup, and <b>Import CSV</b> to restore them.<br>'+
- '4. Enter the final scores, type, recommendation and comment in Key4events yourself. This page never submits anything.<br>'+
+ '4. To send your reviews, use the <b>Key4events</b> tab: paste your cookie, run the read-only check, then save the selected reviews as drafts. Finalising (<i>Permanently save selected reviews</i>) is always done by you on the site.<br>'+
  '5. Open the copilot with <code>python copilot_server.py</code> (or <code>python run.py --serve</code>), always at <code>http://localhost:8080</code>. Ratings are stored per address, so use Download CSV / Import CSV if you ever change it.</div>'+
  '<div class="lbl">Research abstract scoring (0 = min, 6 = max)</div>'+CR.map(function(c,i){return '<div style="margin-bottom:4px"><b style="color:var(--acc);font-family:monospace">'+(i+1)+'</b> <b>'+esc(c[1])+'</b> <span class="cw">'+Math.round(c[2]*100)+'%</span> — <span style="color:var(--dim)">'+esc(c[3])+'</span></div>'}).join("")+
  '<div class="hint">Weighted average = Σ weight × score. The oral threshold is '+THR+'.</div>'+
  '<div class="lbl">About the automatic signals</div><div style="font-size:12px;color:var(--dim)">Tags, design, flags and similarity come from local keyword and text-overlap rules. Nothing is sent to an AI service. They are prompts to check something, not judgements. <b>Novelty</b> = 1 − TF-IDF similarity to the closest past ESCMID session or talk title. <b>Batch similarity</b> compares your assigned abstracts with each other to catch duplicate or salami submissions.</div>';
 
+
+/* ── Key4events: page → local copilot server → Key4events (cookie never in the browser's storage) ── */
+var K4T=(document.querySelector('meta[name="copilot-token"]')||{}).content||"",K4R={},K4C={},K4SEL={},K4BUSY=false,K4OK=false;
+function k4api(path,body){var o={method:body?"POST":"GET",headers:{"X-Copilot-Token":K4T}};
+  if(body){o.headers["Content-Type"]="application/json";o.body=JSON.stringify(body)}
+  return fetch(path,o).then(function(r){return r.json().catch(function(){return {}}).then(function(j){if(!r.ok&&!j.error)j.error="HTTP "+r.status;return j})})
+    .catch(function(e){return {error:"copilot server not reachable ("+e.message+")"}})}
+function k4row(a){var r=R[a.number]||{},o={number:a.number,abstract_id:a.abstract_id,title:a.title,suggested_type:r.type||"",
+  recommended_to:r.recto||"",coi:r.coi?"yes":"",comment:r.comment||""};CR.forEach(function(c){var v=critVal(r,c[0]);o[c[0]]=v===null?"":String(v)});return o}
+function k4fp(a){return JSON.stringify(k4row(a))}
+function k4ready(a){var x=K4R[a.number];return !!(x&&x.checked&&!x.skip&&!x.error&&!x.mismatch&&x.fp===k4fp(a))}
+function k4coiCell(a){var r=R[a.number]||{},c=K4C[a.number]||{};
+  if(c.coi==="sent")return '<span style="color:var(--green)">✓ COI declared on Key4events '+esc(c.at||"")+'</span>'+
+    (c.site_status?'<br><span class="fl-info">site status: '+esc(c.site_status)+'</span>':'');
+  return '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'+
+    '<input class="sb k4coir" data-n="'+esc(a.number)+'" maxlength="500" placeholder="COI reason (required, sent to Key4events)" value="'+esc(r.coi_reason||"")+'" style="min-width:220px;border-radius:5px">'+
+    '<button class="btn y k4coib" data-n="'+esc(a.number)+'"'+(K4OK&&!K4BUSY?'':' disabled')+'>Declare COI…</button></div>'+
+    (c.busy?'<span class="fl-info">sending…</span>':'')+(c.error?'<span class="fl-bad">✗ '+esc(c.error)+'</span>':'')}
+function k4status(a){if((R[a.number]||{}).coi)return k4coiCell(a);var x=K4R[a.number];if(!x)return '<span class="fl-info">not checked</span>';
+  if(x.busy)return '<span class="fl-info">'+x.busy+'…</span>';
+  if(x.skip)return '<span class="fl-info">skip: '+esc(x.skip)+'</span>';
+  var s="";
+  if(x.status==="verified")s='<span style="color:var(--green)">✓ draft saved and verified '+esc(x.at||"")+'</span>';
+  else if(x.status==="unverified")s='<span class="fl-warn">✓ draft saved; could not read it back, check on the site</span>';
+  else if(x.status==="different")s='<span class="fl-bad">⚠ saved, but the site shows different scores: check on the site</span>';
+  if(x.error)return s+(s?'<br>':'')+'<span class="fl-bad">✗ '+esc(x.error)+'</span>';
+  if(x.checked&&x.fp!==k4fp(a))return s+(s?'<br>':'')+'<span class="fl-warn">changed since the check: check again</span>';
+  if(x.mismatch)return '<span class="fl-bad">⚠ site average differs: mapping problem, not saved</span>';
+  if(s)return s;
+  return x.same?'<span class="fl-info">already on the site (same scores)</span>':
+    '<button class="btn g k4one" data-n="'+esc(a.number)+'" title="Save this review as a draft on Key4events">ready to save ▸ Save draft</button>'}
+function k4new(a){var x=K4R[a.number];return k4ready(a)&&!x.same&&!x.status}
+function renderK4(){if(!K4T){$("k4off").classList.remove("hide");$("k4on").classList.add("hide");return}
+  $("k4tb").innerHTML=A.map(function(a,i){var r=R[a.number]||{},x=K4R[a.number]||{},w=wavg(r),ok=k4ready(a);if(!ok)delete K4SEL[a.number];
+    var sa=(x.site_avg===null||x.site_avg===undefined)?"":(+x.site_avg).toFixed(2);
+    return '<tr><td><input type="checkbox" class="k4cb" data-n="'+esc(a.number)+'"'+(ok?'':' disabled')+(K4SEL[a.number]?' checked':'')+'></td>'+
+      '<td style="font-family:monospace">'+esc(a.number)+'</td><td><a href="#" class="k4open" data-i="'+i+'" title="Open in the review form" style="color:var(--text);text-decoration:none;border-bottom:1px dotted var(--dim)">'+esc(a.title.slice(0,90))+'</a></td>'+
+      '<td style="font-family:monospace;color:'+avgColor(w)+'">'+fmtAvg(w)+'</td>'+
+      '<td style="font-family:monospace'+(x.mismatch?';color:var(--red)':'')+'">'+sa+'</td>'+
+      '<td>'+esc(r.coi?"COI":(r.type||""))+'</td><td>'+esc(r.recto||"")+'</td><td>'+k4status(a)+'</td></tr>'}).join("");
+  document.querySelectorAll(".k4coir").forEach(function(inp){inp.oninput=function(){rec(inp.dataset.n).coi_reason=inp.value;save()}});
+  document.querySelectorAll(".k4coib").forEach(function(btn){btn.onclick=function(){if(K4BUSY)return;var n=btn.dataset.n,
+      reason=((document.querySelector('.k4coir[data-n="'+n+'"]')||{}).value||"").trim();
+    if(!reason){K4C[n]={error:"enter the reason first (it is sent to Key4events with the declaration)"};renderK4();return}
+    if(!confirm("Declare a CONFLICT OF INTEREST for "+n+" on Key4events?\n\nReason sent to the site: "+reason+
+      "\n\nThe site may take this abstract off your review list, and you may not be able to undo it yourself."))return;
+    K4BUSY=true;K4C[n]={busy:1};renderK4();
+    k4api("/api/k4/coi",{number:n,reason:reason}).then(function(j){K4BUSY=false;
+      K4C[n]=j.error?{error:j.error}:Object.assign(j,{at:new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})});
+      if(j.auth)k4cookieState({cookie:false});renderK4()})}});
+  document.querySelectorAll(".k4open").forEach(function(l){l.onclick=function(e){e.preventDefault();cur=+l.dataset.i;activeCrit=firstUnscored();showTab("review")}});
+  document.querySelectorAll(".k4one").forEach(function(btn){btn.onclick=function(){if(K4BUSY)return;
+    var a=A.filter(function(z){return z.number===btn.dataset.n})[0];if(!a||!k4ready(a))return;
+    if(!confirm("Save "+a.number+" as a DRAFT on Key4events?\n\nSame as pressing Save on its grid. Validation stays with you."))return;
+    k4run([a],"save","saving",0)}});
+  document.querySelectorAll(".k4cb").forEach(function(c){c.onchange=function(){if(c.checked)K4SEL[c.dataset.n]=1;else delete K4SEL[c.dataset.n];k4buttons()}});
+  k4buttons()}
+function k4buttons(){var n=Object.keys(K4SEL).length;$("k4save").disabled=K4BUSY||!K4OK||!n;$("k4chk").disabled=K4BUSY||!K4OK;
+  $("k4save").textContent="Save selected as drafts"+(n?" ("+n+")":"");$("k4set").disabled=K4BUSY;$("k4clr").disabled=K4BUSY}
+function k4cookieState(j){K4OK=!!(j&&j.cookie);$("k4st").innerHTML=j&&j.error?'<span class="fl-bad">'+esc(j.error)+'</span>':
+  K4OK?'<span style="color:var(--green)">● cookie set'+(j.since?' at '+esc(j.since):'')+' (server memory only)</span>':'<span class="fl-info">no cookie set</span>';k4buttons();renderK4()}
+$("k4set").onclick=function(){var c=$("k4c").value.trim();if(!c)return;k4api("/api/k4/cookie",{cookie:c}).then(function(j){$("k4c").value="";k4cookieState(j)})};
+$("k4clr").onclick=function(){k4api("/api/k4/cookie",{cookie:""}).then(k4cookieState)};
+$("k4all").onchange=function(){var on=$("k4all").checked;A.forEach(function(a){if(on&&k4new(a))K4SEL[a.number]=1;else delete K4SEL[a.number]});renderK4()};
+function k4run(list,op,label,gap){K4BUSY=true;k4buttons();var i=0,stop=false;
+  function next(){if(stop||i>=list.length){K4BUSY=false;$("k4prog").textContent=stop?"stopped: cookie expired, paste a fresh one":label+" done ("+list.length+")";
+      if(op==="save")$("k4prog").textContent+=". Now finalise them on Key4events yourself.";renderK4();return}
+    var a=list[i++],fp=k4fp(a),prev=K4R[a.number]||{};K4R[a.number]=Object.assign({},prev,{busy:label});$("k4prog").textContent=label+" "+i+" / "+list.length;renderK4();
+    k4api("/api/k4/"+op,{row:k4row(a)}).then(function(j){var x={checked:!j.error||j.site_avg!==undefined,fp:fp};
+      if(op==="check")x=Object.assign(x,j);else x=Object.assign({},prev,j,{checked:true,fp:fp,at:j.status?new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):prev.at});
+      if(op==="check"&&prev.status&&prev.fp===fp){x.status=prev.status;x.at=prev.at}
+      delete x.busy;K4R[a.number]=x;if(j.auth){stop=true;k4cookieState({cookie:false})}
+      if(op==="save")delete K4SEL[a.number];setTimeout(next,gap)})}
+  next()}
+$("k4chk").onclick=function(){k4run(A.filter(function(a){var r=R[a.number];return r&&(nCrit(r)>0||r.coi)}),"check","checking",150)};
+$("k4save").onclick=function(){var list=A.filter(function(a){return K4SEL[a.number]&&k4ready(a)});if(!list.length)return;
+  if(!confirm("Save "+list.length+" review(s) as DRAFTS on Key4events?\n\n"+list.map(function(a){return a.number}).join(", ")+
+    "\n\nThis is the same as pressing Save on each grid. Validation stays with you."))return;
+  k4run(list,"save","saving",800)};
+if(K4T)k4api("/api/k4/status").then(k4cookieState);
 activeCrit=firstUnscored();renderList();updateHeader();if(!Object.keys(R).length){$("savest").textContent="No ratings saved in this browser yet. Use Import CSV to restore a backup."}
 </script>
 </body>

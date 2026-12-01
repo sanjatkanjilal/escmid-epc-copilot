@@ -28,6 +28,7 @@ escmid-epc-copilot/
 ├── abstract_reviewer.py        # Local-only abstract review pipeline
 ├── build_abstract_review_html.py  # Abstract review form generator
 ├── copilot_server.py           # One local server + home page for all dashboards
+├── submit_reviews.py           # Send scores from the review-form CSV to Key4events (dry run by default)
 ├── tests/                      # Offline tests + synthetic (invented) abstract fixtures
 ├── requirements.txt
 ├── data/
@@ -237,10 +238,59 @@ These are prompts, not scores. You enter the score.
 
 Ratings are saved in browser localStorage. **Download CSV** regularly as a backup; **Import CSV** restores them.
 
+### 3. Send your reviews to Key4events (optional)
+
+**From the copilot (recommended):** open the Abstract review page through
+`python copilot_server.py` and go to the **Key4events** tab.
+
+1. Paste the `Cookie` request header from DevTools (any request to
+   escmid.reg.key4events.com) and click **Use cookie**. The server keeps it in memory
+   only. It is never written to disk, the browser's storage or logs, it is sent only to
+   escmid.reg.key4events.com, and it is forgotten when the server stops or the site
+   rejects it.
+2. **Check against Key4events** is read-only. For each reviewed abstract it maps the
+   grid questions from their labels, and shows the site's average next to yours (⚠ if
+   they differ) and any skip reason.
+3. Tick the rows that are ready and click **Save selected as drafts**. This is the same
+   request as the site's Save button. Each save is re-checked first, and refused if the
+   grid can't be mapped or the averages differ. The grid is then read back and shown as
+   verified.
+4. Finalise on Key4events yourself with **Permanently save selected reviews**. The
+   copilot never does that step.
+5. **Conflict of interest:** rows you marked COI in the review form get a reason box
+   and a **Declare COI…** button. It sends the site's own `SendCOI` request with your
+   reason, after a confirm, one abstract at a time and never as part of "save selected".
+   It then reads the status back with `CheckAbstractNoteStatus`. COI rows never have
+   scores sent.
+
+The API (`/api/k4/*`) only answers this machine (127.0.0.1, Host/Origin checked)
+and requires a per-run token that only pages served by the copilot can read.
+
+**From the command line:**
+
+`submit_reviews.py` saves your scores on Key4events using the same request as the
+site's own **Save** button. It sends the five criterion scores, the suggested type,
+"Recommended to" and your comment, but not private notes or abstract text. The cookie
+from `$K4_COOKIE` is only sent to `escmid.reg.key4events.com`.
+
+```bash
+export K4_COOKIE='...'                                       # fresh cookie from DevTools
+python submit_reviews.py --csv ~/Downloads/abstract_review_2026-11-30.csv            # dry run
+python submit_reviews.py --csv ~/Downloads/abstract_review_2026-11-30.csv --only 00659 --submit --confirm
+python submit_reviews.py --csv ~/Downloads/abstract_review_2026-11-30.csv --submit --confirm
+```
+
+- **Dry run by default.** It prints the request for each abstract and asks Key4events
+  (read-only) for the grid question IDs, the suggested-type IDs and the
+  server-computed average.
+- **Skips:** abstracts that aren't fully scored, have no suggested type, or are marked
+  COI.
+- **Checks after saving:** reads the grid back and confirms the scores were stored.
+
 ### Tests
 
 ```bash
-python -m unittest tests.test_abstract_reviewer -v
+python -m unittest tests.test_abstract_reviewer tests.test_submit_reviews -v
 ```
 
 The tests use invented abstracts in `tests/fixtures/sample_abstracts/`.

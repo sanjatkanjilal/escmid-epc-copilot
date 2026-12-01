@@ -13,10 +13,14 @@ One command to open every copilot dashboard:
   home page, and the module links switch between dashboards.
 - Saved ratings live in your browser per address: always use the same URL
   (http://localhost:8080). A different port or 127.0.0.1 is a different store.
+- Abstract review -> "Key4events" tab: paste your Key4events cookie, check your scores
+  against the site (read-only) and save selected reviews as drafts. The cookie is kept in
+  this process's memory only (never written to disk, the browser or logs) and is gone
+  when the server stops. Validation on the site stays manual.
 - Stop with Ctrl+C.
 """
 
-import argparse, html, json, re, sys, threading, webbrowser
+import argparse, hmac, html, json, re, secrets, sys, threading, time, webbrowser
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,6 +28,15 @@ from pathlib import Path
 ROOT = Path(__file__).parent
 OUTPUT = ROOT / "data" / "output"
 DEFAULT_PORT = 8080
+ABSTRACTS = ROOT / "data" / "abstracts"      # metadata.json -> abstract / reviewer ids
+
+# Key4events session for the "Key4events" panel. Memory only: never written to disk,
+# the page, localStorage or logs; cleared on auth failure and when the server stops.
+TOKEN = secrets.token_urlsafe(24)            # per-run token, only readable by pages this server serves
+K4_BASE = None                               # None -> submit_reviews.BASE (tests point it at a mock)
+_K4 = {"cookie": "", "types": {}, "since": None}
+_K4_LOCK = threading.Lock()                  # one Key4events request at a time
+MAX_BODY = 64 * 1024
 
 PAGES = [
     # (file, key, short name, title, description)
@@ -114,7 +127,7 @@ def _nav_bar(current: str) -> str:
 
 
 def _inject_bar(page: str, current: str) -> str:
-    bar = _nav_bar(current)
+    bar = _nav_bar(current) + '<meta name="copilot-token" content="' + TOKEN + '">'
     m = re.search(r"<body[^>]*>", page, re.I)
     if m:
         return page[:m.end()] + bar + page[m.end():]
@@ -256,6 +269,63 @@ if(C.pids.length){{set("k-prev",m);set("k-ppct",Math.round(100*m/C.pids.length)+
 </script></body></html>"""
 
 
+def _k4_status() -> dict:
+    return {"cookie": bool(_K4["cookie"]), "since": _K4["since"]}
+
+
+def _k4_row(row: dict, save: bool) -> dict:
+    """Check (read-only) or save one review, using the same code as submit_reviews.py.
+    A save re-checks first and refuses when the grid can't be mapped or the site's
+    average differs from ours."""
+    import submit_reviews as sr
+    row = {str(k): ("" if v is None else str(v)) for k, v in (row or {}).items()}
+    out = {"number": row.get("number", "")}
+    with _K4_LOCK:
+        if not _K4["cookie"]:
+            return dict(out, auth=True, error="no Key4events cookie set")
+        p = sr.plan_row(row, sr.load_meta(ABSTRACTS))
+        if p["skip"]:
+            return dict(out, skip=p["skip"])
+        out.update(avg=round(p["avg"], 2), type=p["type"], acceptance=p["acceptance"])
+        k4 = sr.K4(_K4["cookie"], base=K4_BASE or sr.BASE)
+        try:
+            chk = sr.check_one(k4, p, None, _K4["types"])
+            out.update(site_avg=chk["site_avg"], mismatch=chk["mismatch"], same=chk["same"],
+                       mapping=[[lab, qid, val] for lab, qid, val, _ in chk["mapping"]])
+            if save:
+                if chk["mismatch"]:
+                    return dict(out, error=f"Key4events average {chk['site_avg']:.2f} differs from yours "
+                                           f"{p['avg']:.2f}; not saved")
+                out.update(sr.save_one(k4, p, chk))
+        except PermissionError as e:
+            _K4.update(cookie="", types={}, since=None)
+            out.update(auth=True, error=f"{e}. Paste a fresh cookie.")
+        except Exception as e:
+            out["error"] = str(e)
+    return out
+
+
+def _k4_coi(number: str, reason: str) -> dict:
+    """Declare a conflict of interest for one abstract (explicit, single-abstract action)."""
+    import submit_reviews as sr
+    out = {"number": number}
+    with _K4_LOCK:
+        if not _K4["cookie"]:
+            return dict(out, auth=True, error="no Key4events cookie set")
+        m = sr.load_meta(ABSTRACTS).get(number)
+        if not m:
+            return dict(out, error=f"abstract {number!r} not found in data/abstracts")
+        k4 = sr.K4(_K4["cookie"], base=K4_BASE or sr.BASE)
+        try:
+            out.update(sr.declare_coi(k4, str(m.get("abstract_id") or ""), str(m.get("reviewer_id") or ""), reason))
+        except PermissionError as e:
+            _K4.update(cookie="", types={}, since=None)
+            out.update(auth=True, error=f"{e}. Paste a fresh cookie.")
+        except Exception as e:
+            out["error"] = str(e)
+    return out
+
+
 class Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):   # quieter console
         pass
@@ -266,6 +336,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0].split("#", 1)[0]
+        if path.startswith("/api/"):
+            return self._api("GET", path)
         if path in ("/", "/index.html"):
             return self._send_html(_home_page())
         name = path.lstrip("/")
@@ -273,6 +345,74 @@ class Handler(SimpleHTTPRequestHandler):
             page = (OUTPUT / name).read_text(encoding="utf-8", errors="replace")
             return self._send_html(_inject_bar(page, name))
         return super().do_GET()
+
+    def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        if path.startswith("/api/"):
+            return self._api("POST", path)
+        self.send_error(405)
+
+    # ── Key4events API (local page → this server → Key4events) ──
+    def _send_json(self, obj, code=200):
+        body = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _guard(self, method) -> str:
+        """'' if the request comes from a copilot page on this machine, else the reason."""
+        port = self.server.server_address[1]
+        allowed = {f"localhost:{port}", f"127.0.0.1:{port}"}
+        if self.client_address[0] != "127.0.0.1":
+            return "not local"
+        if (self.headers.get("Host") or "") not in allowed:
+            return "bad host"
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in {f"http://{h}" for h in allowed}:
+            return "bad origin"
+        if method == "POST":
+            if origin is None:
+                return "missing origin"
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return "bad content type"
+        if not hmac.compare_digest(self.headers.get("X-Copilot-Token") or "", TOKEN):
+            return "bad token (reload the page)"
+        return ""
+
+    def _api(self, method, path):
+        why = self._guard(method)
+        if why:
+            return self._send_json({"error": f"forbidden: {why}"}, 403)
+        data = {}
+        if method == "POST":
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_BODY:
+                return self._send_json({"error": "request too large"}, 413)
+            try:
+                data = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                return self._send_json({"error": "bad JSON"}, 400)
+        try:
+            if path == "/api/k4/status" and method == "GET":
+                return self._send_json(_k4_status())
+            if path == "/api/k4/cookie" and method == "POST":
+                c = str(data.get("cookie") or "").strip()
+                if c.lower().startswith("cookie:"):
+                    c = c.split(":", 1)[1].strip()
+                if "\n" in c or "\r" in c or len(c) > 16000:
+                    return self._send_json({"error": "that does not look like a Cookie header value"}, 400)
+                with _K4_LOCK:
+                    _K4.update(cookie=c, types={}, since=time.strftime("%H:%M") if c else None)
+                return self._send_json(_k4_status())
+            if path == "/api/k4/coi" and method == "POST":
+                return self._send_json(_k4_coi(str(data.get("number") or ""), str(data.get("reason") or "")))
+            if path in ("/api/k4/check", "/api/k4/save") and method == "POST":
+                return self._send_json(_k4_row(data.get("row") or {}, save=path.endswith("save")))
+        except Exception as e:      # never echo request headers
+            return self._send_json({"error": f"{type(e).__name__}: {e}"}, 500)
+        return self._send_json({"error": "not found"}, 404)
 
     def _send_html(self, text: str):
         body = text.encode("utf-8")
