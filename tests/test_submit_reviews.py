@@ -299,6 +299,15 @@ class TestCopilotPanel(unittest.TestCase):
         self.assertEqual(Mock.saves[0][1], {"202": "2", "199": "2", "201": "2", "200": "2", "197": "3"})
         self.assertEqual(Mock.saves[0][0]["acceptance"], "1")
 
+    def test_reject_without_type_uses_reject_type(self):
+        self.call("/api/k4/cookie", {"cookie": "x=1; .ASPXAUTH=abc"})
+        j = self.call("/api/k4/save", {"row": dict(self.ROW, suggested_type="", recommended_to="Reject")})[1]
+        self.assertEqual(j.get("status"), "verified", j)
+        self.assertEqual(j["type"], "Reject")
+        self.assertEqual((Mock.saves[0][0]["typeSuggested"], Mock.saves[0][0]["acceptance"]), ("38", "2"))
+        j = self.call("/api/k4/check", {"row": dict(self.ROW, suggested_type="", recommended_to="Accept")})[1]
+        self.assertEqual(j["skip"], "no suggested type")
+
     def test_skips_and_refusals(self):
         self.call("/api/k4/cookie", {"cookie": "x=1; .ASPXAUTH=abc"})
         j = self.call("/api/k4/save", {"row": dict(self.ROW, recommended_to="")})[1]

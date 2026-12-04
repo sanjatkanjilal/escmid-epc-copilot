@@ -432,7 +432,7 @@ function renderK4(){if(!K4T){$("k4off").classList.remove("hide");$("k4on").class
       '<td style="font-family:monospace">'+esc(a.number)+'</td><td><a href="#" class="k4open" data-i="'+i+'" title="Open in the review form" style="color:var(--text);text-decoration:none;border-bottom:1px dotted var(--dim)">'+esc(a.title.slice(0,90))+'</a></td>'+
       '<td style="font-family:monospace;color:'+avgColor(w)+'">'+fmtAvg(w)+'</td>'+
       '<td style="font-family:monospace'+(x.mismatch?';color:var(--red)':'')+'">'+sa+'</td>'+
-      '<td>'+esc(r.coi?"COI":(r.type||""))+'</td><td>'+esc(r.recto||"")+'</td><td>'+k4status(a)+'</td></tr>'}).join("");
+      '<td>'+esc(r.coi?"COI":(r.type||x.type||""))+'</td><td>'+esc(r.recto||"")+'</td><td>'+k4status(a)+'</td></tr>'}).join("");
   document.querySelectorAll(".k4coir").forEach(function(inp){inp.oninput=function(){rec(inp.dataset.n).coi_reason=inp.value;save()}});
   document.querySelectorAll(".k4coib").forEach(function(btn){btn.onclick=function(){if(K4BUSY)return;var n=btn.dataset.n,
       reason=((document.querySelector('.k4coir[data-n="'+n+'"]')||{}).value||"").trim();

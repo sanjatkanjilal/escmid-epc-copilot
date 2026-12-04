@@ -67,3 +67,6 @@ _review/
 **/abstract_reviewer_copilot/
 # synthetic test fixtures are safe to commit (override *.html above)
 !tests/fixtures/**/*.html
+
+# Review exports (your scores and comments)
+abstract_review_*.csv

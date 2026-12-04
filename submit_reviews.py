@@ -294,10 +294,12 @@ def plan_row(row: dict, meta: dict) -> dict:
     plan["scores"] = scores
     plan["avg"] = ar.weighted_average(scores)
     plan["type"] = (row.get("suggested_type") or "").strip()
+    acc = (row.get("recommended_to") or "").strip()
+    if not plan["type"] and acc == "Reject":
+        plan["type"] = "Reject"            # Key4events' "Reject" suggested type (id 38)
     if not plan["type"]:
         plan["skip"] = "no suggested type"
         return plan
-    acc = (row.get("recommended_to") or "").strip()
     if not acc:
         plan["skip"] = "no 'Recommended to' (Accept / Reject) — sending it blank would clear it on the site"
         return plan

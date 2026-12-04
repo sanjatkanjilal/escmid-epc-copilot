@@ -106,6 +106,12 @@ class TestEndToEnd(unittest.TestCase):
             self.assertIn('"img_base": "abstract_figures/"', html)
             self.assertIn('"oral_threshold": 3.5', html)
             self.assertIn("Scientific quality", html)
+            # every tab has a pane, and showTab() switches all of them (v12 bug: Key4events tab blank)
+            tabs = re.findall(r'data-tab="(\w+)"', html)
+            shown = re.search(r'\[([^\]]*)\]\.forEach\(function\(p\)\{\$\("pane-"\+p\)', html).group(1)
+            for t in tabs:
+                self.assertIn(f'id="pane-{t}"', html)
+                self.assertIn(f'"{t}"', shown)
             import openpyxl
             ws = openpyxl.load_workbook(out / "Abstract_Review.xlsx")["Abstracts"]
             heads = [c.value for c in ws[1]]
@@ -147,6 +153,12 @@ class TestServer(unittest.TestCase):
                 self.assertIn('href="/"', page)
                 self.assertLess(page.index('copilot-bar'), page.index('<p>x</p>'))
                 self.assertEqual(get("/abstract_figures/1/f.png"), "png")
+                # extension-less / .ashx figures are typed from their bytes so they open in a tab
+                (Path(td) / "abstract_figures" / "1" / "01_GetImage.ashx").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+                (Path(td) / "abstract_figures" / "1" / "02_img").write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 20)
+                ct = lambda p: urllib.request.urlopen(f"http://127.0.0.1:{port}{p}", timeout=5).headers["Content-Type"]
+                self.assertEqual(ct("/abstract_figures/1/01_GetImage.ashx"), "image/png")
+                self.assertEqual(ct("/abstract_figures/1/02_img"), "image/jpeg")
             finally:
                 srv.shutdown(); srv.server_close()
 

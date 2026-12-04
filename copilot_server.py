@@ -330,6 +330,30 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):   # quieter console
         pass
 
+    _MAGIC = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF8", "image/gif"),
+              (b"%PDF", "application/pdf"), (b"BM", "image/bmp"), (b"II*\x00", "image/tiff"), (b"MM\x00*", "image/tiff"))
+
+    def guess_type(self, path):
+        """Figures downloaded from Key4events often have names like 01_GetImage.ashx, which
+        would be served as application/octet-stream (the browser downloads them). Detect the
+        real type from the file's first bytes so they open in a browser tab instead."""
+        t = super().guess_type(path)
+        if t.startswith(("image/", "text/", "application/json", "application/javascript", "application/pdf")):
+            return t
+        try:
+            with open(path, "rb") as f:
+                head = f.read(16)
+        except OSError:
+            return t
+        for sig, mime in self._MAGIC:
+            if head.startswith(sig):
+                return mime
+        if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+            return "image/webp"
+        if head.lstrip()[:5].lower() in (b"<svg ", b"<?xml"):
+            return "image/svg+xml"
+        return t
+
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()

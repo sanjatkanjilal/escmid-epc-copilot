@@ -75,9 +75,8 @@ CRITERIA = [
     ("clarity",            "Clarity and presentation", 0.10, "Clearly written and structured; figures / tables readable and informative."),
 ]
 ORAL_THRESHOLD = 3.5      # weighted average needed to be considered for an oral presentation
-# Options of the Key4events "Recommended to" dropdown. Unknown in advance: values you
-# type in the form are remembered and offered for the next abstracts.
-RECOMMENDED_TO = []
+# Options of the Key4events "Recommended to" dropdown (ddlAcceptation on the reviewer page)
+RECOMMENDED_TO = ["Accept", "Reject"]
 
 
 def weighted_average(scores: dict):
